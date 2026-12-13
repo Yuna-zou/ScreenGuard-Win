@@ -42,7 +42,7 @@
 ## 快速开始
 
 ```bash
-git clone https://github.com/<你的账号>/ScreenGuard-Win.git
+git clone https://github.com/Yuna-zou/ScreenGuard-Win.git
 cd ScreenGuard-Win
 pip install -r requirements.txt
 python run.py

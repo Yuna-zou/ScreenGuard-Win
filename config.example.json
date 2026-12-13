@@ -1,0 +1,14 @@
+{
+  "protect_wechat": true,
+  "protect_dingtalk": true,
+  "protect_feishu": true,
+  "protect_wecom": true,
+  "unlock_code": "0000",
+  "unlock_code_required": false,
+  "relock_sec": 60,
+  "relock_enabled": false,
+  "opacity": 0.95,
+  "overlay_color": "#e8e8e8",
+  "auto_start": true,
+  "enabled": true
+}

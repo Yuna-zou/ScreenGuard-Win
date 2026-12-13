@@ -1,0 +1,5 @@
+# 开发/打包依赖
+-r requirements.txt
+
+# 打包成单文件 exe 用
+pyinstaller>=6.0

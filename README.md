@@ -124,6 +124,8 @@ ScreenGuard-Win/
 ├── requirements.txt           # 运行时依赖
 ├── requirements-dev.txt       # 打包依赖
 ├── assets/                    # 可选资源（收款码不入库）
+├── tests/
+│   └── test_smoke.py          # 冒烟测试（不开界面、不碰真实配置）
 └── tools/
     ├── diag.py                # 打印当前检测状态（会议/共享/复制模式）
     ├── test_detect.py         # 打印识别到的目标窗口列表
@@ -147,11 +149,36 @@ ScreenGuard-Win/
 - 只在「会议软件运行中」或「双屏复制模式」时触发，其他场景不会遮挡
 - 主程序的界面与主循环（`MainApp`）仍是单文件实现，后续计划继续拆分为 `ui/` 与 `app.py`
 
+## 测试
+
+提交 PR 前请先跑冒烟测试。它**不启动界面、也不读写你的真实配置**，几秒内验证核心逻辑：
+
+```bash
+python tests/test_smoke.py
+```
+
+全部通过时退出码为 0，末尾打印 `结果: 全部 N 项通过`。
+
+它覆盖 15 项检查，包括：
+
+- 常量与运行时路径是否正确（`CFG_DIR` 必须仍在 `%LOCALAPPDATA%\ScreenGuard\`，否则老用户配置会丢）
+- `DEFAULTS` 字段完整性、默认值里不能残留个人解锁码
+- `Config` 读写往返、坏 JSON 的容错
+- Win32 层：虚拟屏幕矩形、矩形裁剪边界、窗口枚举
+- **`TARGETS` 结构校验** —— 每个应用必须有 `name` / `classes` / `titles` / `cfg_key`，且 `cfg_key` 必须在 `DEFAULTS` 里存在（这是新增应用时最容易漏的一步）
+- `find_targets()` 返回格式、各检测函数返回 bool、`should_protect` 真值表
+- 入口文件是否正确重导出底层名字（保证 `tools/` 下的脚本不会失效）
+
+> 若你的 Python 没装 tkinter，「入口层」那项会自动跳过并标注 `skip`，不算失败。
+
+界面行为无法自动测，仍需人工验证：启动后确认托盘图标、设置窗口、以及开会话/复制模式时的覆盖层是否正常。
+
 ## 参与贡献
 
 Issue 和 Pull Request 都欢迎。提交前请至少确认：
 
 ```bash
+python tests/test_smoke.py
 python -m py_compile screen_guard.py run.py
 ```
 

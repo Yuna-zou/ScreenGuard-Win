@@ -112,12 +112,18 @@ pyinstaller ScreenGuard.spec
 
 ```
 ScreenGuard-Win/
-├── screen_guard.py            # 程序入口：覆盖层与界面主循环（MainApp）
-├── screenguard/               # 核心模块
+├── screen_guard.py            # 入口：启动程序 + 兼容性重导出（供 tools/ 使用）
+├── screenguard/               # 核心包
 │   ├── constants.py           # 常量、运行时路径、调试日志
 │   ├── config.py              # config.json 读写
 │   ├── win32.py               # Win32 API 封装（窗口枚举 / 样式 / 显示设备）
-│   └── detect.py              # 检测逻辑：TARGETS、窗口识别、触发条件 ★最常改这里
+│   ├── detect.py              # 检测逻辑：TARGETS、窗口识别、触发条件 ★最常改这里
+│   ├── overlay.py             # 覆盖层：创建、跟随位置、解锁、移除
+│   ├── app.py                 # MainApp 主循环（单实例 / 监控 / 自启 / 退出）
+│   └── ui/
+│       ├── tray.py            # 系统托盘
+│       ├── settings.py        # 设置窗口
+│       └── verify.py          # 解锁验证码窗口
 ├── run.py                     # 带崩溃日志的启动入口
 ├── ScreenGuard.spec           # PyInstaller 打包配置
 ├── config.example.json        # 配置样例
@@ -133,7 +139,7 @@ ScreenGuard-Win/
     └── crash_test.py          # 把 stdout 重定向到文件跑一遍，便于抓崩溃
 ```
 
-> 拆分策略：先抽出不依赖界面的底层（常量 / 配置 / Win32 / 检测），`MainApp` 留在入口文件里并原样导入这些名字，保证行为零变化。下一步再把界面与主循环拆到 `ui/` 与 `app.py`。
+> 拆分策略：先抽出不依赖界面的底层（常量 / 配置 / Win32 / 检测），再把 `MainApp` 按职责拆成若干 mixin（托盘、设置、解锁验证、覆盖层），由 `app.py` 组合成最终类。整个过程**只搬代码、不改逻辑**，方法体逐字节保持不变。
 
 ## 隐私与安全
 
@@ -147,7 +153,7 @@ ScreenGuard-Win/
 - 仅支持 Windows
 - 依赖窗口标题和类名匹配，**目标应用一升级就可能失效**——这是设计上的脆弱点，欢迎提交修复
 - 只在「会议软件运行中」或「双屏复制模式」时触发，其他场景不会遮挡
-- 主程序的界面与主循环（`MainApp`）仍是单文件实现，后续计划继续拆分为 `ui/` 与 `app.py`
+- 界面逻辑与主循环按职责拆在 `screenguard/ui/` 与 `screenguard/app.py`，各模块通过 mixin 组合，修改某一类功能时一般只需动一个文件
 
 ## 测试
 

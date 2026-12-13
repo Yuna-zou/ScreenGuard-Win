@@ -10,8 +10,9 @@ from pathlib import Path
 APP_NAME = "ScreenGuard"
 # 版本历史
 #   1.0        原始单文件版本
-#   1.1.0-dev  拆分出 screenguard 包（行为不变，用于区分重构版）
-VERSION = "1.1.0-dev"
+#   1.1.0-dev  拆分出 screenguard 包（常量 / 配置 / Win32 / 检测），行为不变
+#   1.2.0-dev  再把 MainApp 拆成 mixin（托盘 / 设置 / 解锁 / 覆盖层），行为不变
+VERSION = "1.2.0-dev"
 CFG_DIR = Path(os.environ.get("LOCALAPPDATA", os.path.expanduser(r"~\AppData\Local"))) / APP_NAME
 CFG_FILE = CFG_DIR / "config.json"
 LOG_FILE = CFG_DIR / "debug.log"

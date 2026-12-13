@@ -12,7 +12,7 @@ datas = [(_donate, '.')] if os.path.exists(_donate) else []
 
 a = Analysis(
     ['screen_guard.py'],
-    pathex=[],
+    pathex=[SPECPATH],
     binaries=[],
     datas=datas,
     hiddenimports=[],

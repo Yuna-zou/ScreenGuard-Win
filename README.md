@@ -80,7 +80,7 @@ python run.py
 1. **摸清窗口特征**
    先跑 `python tools/diag.py` 看当前检测状态，或临时用 `GetClassNameW` / Spy++ 之类的工具，拿到目标窗口的**类名**和**标题**。
 
-2. **把应用注册进 `TARGETS`**（`screen_guard.py` 顶部）
+2. **把应用注册进 `TARGETS`**（`screenguard/detect.py`）
    ```python
    "your_app": {
        "name": "显示名",
@@ -112,7 +112,12 @@ pyinstaller ScreenGuard.spec
 
 ```
 ScreenGuard-Win/
-├── screen_guard.py            # 主程序（当前为单文件实现，约 1300 行）
+├── screen_guard.py            # 程序入口：覆盖层与界面主循环（MainApp）
+├── screenguard/               # 核心模块
+│   ├── constants.py           # 常量、运行时路径、调试日志
+│   ├── config.py              # config.json 读写
+│   ├── win32.py               # Win32 API 封装（窗口枚举 / 样式 / 显示设备）
+│   └── detect.py              # 检测逻辑：TARGETS、窗口识别、触发条件 ★最常改这里
 ├── run.py                     # 带崩溃日志的启动入口
 ├── ScreenGuard.spec           # PyInstaller 打包配置
 ├── config.example.json        # 配置样例
@@ -126,6 +131,8 @@ ScreenGuard-Win/
     └── crash_test.py          # 把 stdout 重定向到文件跑一遍，便于抓崩溃
 ```
 
+> 拆分策略：先抽出不依赖界面的底层（常量 / 配置 / Win32 / 检测），`MainApp` 留在入口文件里并原样导入这些名字，保证行为零变化。下一步再把界面与主循环拆到 `ui/` 与 `app.py`。
+
 ## 隐私与安全
 
 - **不联网**：程序没有任何网络请求，不上传任何数据
@@ -138,7 +145,7 @@ ScreenGuard-Win/
 - 仅支持 Windows
 - 依赖窗口标题和类名匹配，**目标应用一升级就可能失效**——这是设计上的脆弱点，欢迎提交修复
 - 只在「会议软件运行中」或「双屏复制模式」时触发，其他场景不会遮挡
-- 主程序目前是单文件结构，多人协作容易冲突，后续计划拆分为 `win32` / `detect` / `overlay` / `config` / `ui` 等模块
+- 主程序的界面与主循环（`MainApp`）仍是单文件实现，后续计划继续拆分为 `ui/` 与 `app.py`
 
 ## 参与贡献
 

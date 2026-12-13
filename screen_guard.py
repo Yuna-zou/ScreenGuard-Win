@@ -42,422 +42,62 @@ except ImportError:
     _TRAY_OK = False
 
 # ═══════════════════════════════════════════════════════════════════
-# 常量
+# 内部模块
+#
+# 第一阶段为机械拆分：这里把搬走的名字全部重新导入，保证 MainApp
+# 中的调用一行都不用改。后续再把 MainApp 本身拆到 ui/ 与 app.py。
 # ═══════════════════════════════════════════════════════════════════
-
-APP_NAME = "ScreenGuard"
-VERSION = "1.0"
-CFG_DIR = Path(os.environ.get("LOCALAPPDATA", os.path.expanduser(r"~\AppData\Local"))) / APP_NAME
-CFG_FILE = CFG_DIR / "config.json"
-LOG_FILE = CFG_DIR / "debug.log"
-SELF_PATH = Path(__file__).resolve()
-
-
-def _log(msg):
-    """写调试日志到文件"""
-    try:
-        import datetime
-        ts = datetime.datetime.now().strftime("%H:%M:%S")
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(f"{ts} {msg}\n")
-    except Exception:
-        pass
-
-DEFAULTS = {
-    "protect_wechat": True,
-    "protect_dingtalk": True,
-    "protect_feishu": True,
-    "protect_wecom": True,
-    "unlock_code": "0000",
-    "unlock_code_required": False,
-    "relock_sec": 60,
-    "relock_enabled": False,
-    "opacity": 0.95,
-    "overlay_color": "#e8e8e8",
-    "auto_start": True,
-    "enabled": True,
-}
-
-# ─── Win32 API ───
-user32 = ctypes.windll.user32
-
-GWL_EXSTYLE       = -20
-WS_EX_LAYERED     = 0x00080000
-WS_EX_TRANSPARENT = 0x00000020
-WS_EX_TOOLWINDOW  = 0x00000080
-WS_EX_TOPMOST     = 0x00000008
-SM_CMONITORS      = 80
-DISP_ATTACHED     = 0x00000001
-DISP_MIRRORING    = 0x08000000  # 复制/镜像模式标志
-SWP_FLAGS         = 0x0001 | 0x0002 | 0x0010  # NOSIZE | NOMOVE | NOACTIVATE
-
-
-class DISPLAY_DEVICE(ctypes.Structure):
-    _fields_ = [
-        ("cb", ctypes.c_ulong),
-        ("DeviceName", ctypes.c_wchar * 32),
-        ("DeviceString", ctypes.c_wchar * 128),
-        ("StateFlags", ctypes.c_ulong),
-        ("DeviceID", ctypes.c_wchar * 128),
-        ("DeviceKey", ctypes.c_wchar * 128),
-    ]
-
-
-# ─── 目标应用定义 ───
-TARGETS = {
-    "wechat": {
-        "name": "微信",
-        "classes": ["WeChatMainWndForPC"],
-        "titles": ["微信"],
-        "cfg_key": "protect_wechat",
-    },
-    "dingtalk": {
-        "name": "钉钉",
-        "classes": ["DingTalk", "StandardFrame_DingTalk"],
-        "titles": ["钉钉", "DingTalk"],
-        "cfg_key": "protect_dingtalk",
-    },
-    "feishu": {
-        "name": "飞书",
-        "classes": ["Chrome_WidgetWin_1"],
-        "titles": ["飞书"],
-        "cfg_key": "protect_feishu",
-    },
-    "wecom": {
-        "name": "企业微信",
-        "classes": ["WeWorkWindow"],
-        "titles": ["企业微信"],
-        "cfg_key": "protect_wecom",
-    },
-}
-
-MEETING_APPS = [
-    "wemeet", "wemeetcore",  # 腾讯会议
-    "WeMeetApp",              # 腾讯会议(实际进程名)
-    "zoom",                   # Zoom
-    "teams", "ms-teams",      # Teams
-    "feishu", "lark",         # 飞书
-]
-
-
-# ═══════════════════════════════════════════════════════════════════
-# 配置管理
-# ═══════════════════════════════════════════════════════════════════
-
-class Config:
-    """读写 config.json"""
-
-    def __init__(self):
-        CFG_DIR.mkdir(parents=True, exist_ok=True)
-        self._d = dict(DEFAULTS)
-        if CFG_FILE.exists():
-            try:
-                with open(CFG_FILE, encoding="utf-8") as f:
-                    self._d.update(json.load(f))
-            except Exception:
-                pass
-        self.save()
-
-    def save(self):
-        with open(CFG_FILE, "w", encoding="utf-8") as f:
-            json.dump(self._d, f, ensure_ascii=False, indent=2)
-
-    def get(self, key, default=None):
-        return self._d.get(key, default if default is not None else DEFAULTS.get(key))
-
-    def set(self, key, val):
-        self._d[key] = val
-        self.save()
-
-
-# ═══════════════════════════════════════════════════════════════════
-# Win32 工具函数
-# ═══════════════════════════════════════════════════════════════════
-
-def get_cursor():
-    """全局鼠标坐标"""
-    pt = ctypes.wintypes.POINT()
-    user32.GetCursorPos(ctypes.byref(pt))
-    return pt.x, pt.y
-
-
-def get_rect(hwnd):
-    """窗口 (x, y, w, h)"""
-    r = ctypes.wintypes.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(r))
-    return r.left, r.top, r.right - r.left, r.bottom - r.top
-
-
-def get_title(hwnd):
-    n = user32.GetWindowTextLengthW(hwnd)
-    if n <= 0:
-        return ""
-    buf = ctypes.create_unicode_buffer(n + 1)
-    user32.GetWindowTextW(hwnd, buf, n + 1)
-    return buf.value
-
-
-def get_class(hwnd):
-    buf = ctypes.create_unicode_buffer(256)
-    user32.GetClassNameW(hwnd, buf, 256)
-    return buf.value
-
-
-def is_visible(hwnd):
-    return bool(user32.IsWindowVisible(hwnd))
-
-
-def is_minimized(hwnd):
-    return bool(user32.IsIconic(hwnd))
-
-
-_ENUM_RESULT = []
-_ENUM_CB = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)(
-    lambda hwnd, _: (_ENUM_RESULT.append(hwnd) if is_visible(hwnd) else None, True)[-1]
+from screenguard.config import Config
+from screenguard.constants import (
+    APP_NAME,
+    CFG_DIR,
+    CFG_FILE,
+    DEFAULTS,
+    LOG_FILE,
+    SELF_PATH,
+    VERSION,
+    _log,
 )
-
-def enum_visible():
-    """列出所有可见顶层窗口"""
-    _ENUM_RESULT.clear()
-    user32.EnumWindows(_ENUM_CB, 0)
-    return list(_ENUM_RESULT)
-
-
-def set_ex_style(hwnd, bits, enable):
-    """修改窗口扩展样式"""
-    style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    if enable:
-        style |= bits
-    else:
-        style &= ~bits
-    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
-
-
-def set_topmost(hwnd):
-    """置顶"""
-    user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, SWP_FLAGS)
-
-def place_above(overlay_hwnd, target_hwnd):
-    """将覆盖层放置在目标窗口正上方（在 z-order 中），不使用 HWND_TOPMOST
-    SetWindowPos(hwnd, insert_after) 实际上是把 hwnd 放到 insert_after 的下方
-    所以要放到 target 上方，需要找到 target 的上一个窗口，然后放到它后面"""
-    GW_HWNDPREV = 3
-    target_prev = user32.GetWindow(target_hwnd, GW_HWNDPREV)
-    if target_prev:
-        # 放到 target_prev 后面 → 就在 target 的正上方
-        user32.SetWindowPos(overlay_hwnd, target_prev, 0, 0, 0, 0, SWP_FLAGS)
-    else:
-        # target 在最顶部，覆盖层也放到最顶部
-        user32.SetWindowPos(overlay_hwnd, 0, 0, 0, 0, 0, SWP_FLAGS)  # HWND_TOP = 0
-
-
-def get_visible_screen_rect():
-    """获取所有可见屏幕的联合矩形 (x, y, w, h)"""
-    SM_XVIRTUALSCREEN = 76
-    SM_YVIRTUALSCREEN = 77
-    SM_CXVIRTUALSCREEN = 78
-    SM_CYVIRTUALSCREEN = 79
-    x = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
-    y = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
-    w = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
-    h = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
-    return x, y, w, h
-
-
-def clip_rect_to_screen(rx, ry, rw, rh):
-    """将矩形裁剪到可见屏幕范围内"""
-    sx, sy, sw, sh = get_visible_screen_rect()
-    # 计算交集
-    left = max(rx, sx)
-    top = max(ry, sy)
-    right = min(rx + rw, sx + sw)
-    bottom = min(ry + rh, sy + sh)
-    if right <= left or bottom <= top:
-        return None  # 完全在屏幕外
-    return left, top, right - left, bottom - top
-
-
-def get_hwnd_for_toplevel(win):
-    """获取 tkinter Toplevel 的真实 HWND"""
-    hwnd = win.winfo_id()
-    parent = user32.GetParent(hwnd)
-    return parent if parent else hwnd
-
-
-# ═══════════════════════════════════════════════════════════════════
-# 检测函数
-# ═══════════════════════════════════════════════════════════════════
-
-def _has_visible_child_of_class(parent_hwnd, child_class):
-    """检查父窗口是否有指定类名的可见子窗口"""
-    child = user32.GetWindow(parent_hwnd, 5)  # GW_CHILD
-    child_class_lower = child_class.lower()
-    while child:
-        buf = ctypes.create_unicode_buffer(256)
-        user32.GetClassNameW(child, buf, 256)
-        if buf.value.lower() == child_class_lower and is_visible(child):
-            return True
-        child = user32.GetWindow(child, 2)  # GW_HWNDNEXT
-    return False
-
-
-def find_targets():
-    """查找微信/钉钉聊天窗口，返回 [(hwnd, app_id), ...]
-    只覆盖聊天页面，排除文章、文档等非聊天窗口"""
-    results = []
-    seen = set()
-    for hwnd in enum_visible():
-        if hwnd in seen:
-            continue
-        cls = get_class(hwnd).lower()
-        title = get_title(hwnd)
-        for app_id, info in TARGETS.items():
-            matched = False
-
-            if app_id == "wechat":
-                # 微信：排除内置浏览器文章窗口和企业微信
-                if "chrome_widgetwin" in cls:
-                    continue
-                if "企业" in title:
-                    continue
-                matched = any(t in title for t in info["titles"])
-
-            elif app_id == "dingtalk":
-                # 钉钉：只在聊天子窗口(DingChatWnd)可见时才覆盖
-                if not any(t in title for t in info["titles"]):
-                    continue
-                matched = _has_visible_child_of_class(hwnd, "DingChatWnd")
-
-            elif app_id == "wecom":
-                # 企业微信：匹配class+title
-                matched = any(c.lower() in cls for c in info["classes"]) and \
-                          any(t in title for t in info["titles"])
-
-            elif app_id == "feishu":
-                # 飞书：Chromium架构，匹配class+title
-                # 消息页有2个Chrome_RenderWidgetHostHWND子窗口，其他页面只有1个
-                if not (any(c.lower() in cls for c in info["classes"]) and
-                        any(t in title for t in info["titles"])):
-                    continue
-                chrome_count = 0
-                child = user32.GetWindow(hwnd, 5)  # GW_CHILD
-                while child:
-                    buf = ctypes.create_unicode_buffer(256)
-                    user32.GetClassNameW(child, buf, 256)
-                    if "Chrome_RenderWidgetHostHWND" in buf.value and is_visible(child):
-                        chrome_count += 1
-                    child = user32.GetWindow(child, 2)  # GW_HWNDNEXT
-                matched = chrome_count >= 2
-
-            else:
-                matched = any(c.lower() in cls for c in info["classes"])
-                if not matched:
-                    matched = any(t in title for t in info["titles"])
-
-            if matched:
-                results.append((hwnd, app_id))
-                seen.add(hwnd)
-                break
-    return results
-
-
-# 会议软件进程名
-MEETING_EXES = {p.lower() + ".exe" for p in MEETING_APPS}
-
-# 屏幕共享关键词（窗口标题中出现即认为在共享）
-SHARING_KEYWORDS = [
-    "共享", "sharing", "sharing.", "presenting",
-    "屏幕共享", "正在共享", "screen share", "you are sharing",
-    "screen_share_tracker",        # 腾讯会议共享追踪窗口
-    "screen_share_float_container", # 腾讯会议共享浮动控件
-    "ConfShareControlBar",           # 飞书会议共享控制条
-    "LarkSSPromptWindow",            # 飞书共享提示窗口
-    "LarkSSPromptDesktop",           # 飞书共享提示桌面窗口
-]
-
-# 会议软件窗口类名/标题关键词
-MEETING_WINDOW_KEYWORDS = [
-    "wemeet", "zoom", "teams", "dingtalk", "feishu", "lark",
-    "腾讯会议", "钉钉会议",
-]
-
-
-def _get_meeting_hwnds():
-    """获取所有会议软件窗口的 hwnd 列表"""
-    result = []
-    for hwnd in enum_visible():
-        cls = get_class(hwnd).lower()
-        title = get_title(hwnd).lower()
-        if any(kw in cls or kw in title for kw in MEETING_WINDOW_KEYWORDS):
-            result.append(hwnd)
-    return result
-
-
-def is_screen_sharing():
-    """检测是否正在进行屏幕共享（扫描所有可见窗口标题，忽略大小写）"""
-    keywords_lower = [kw.lower() for kw in SHARING_KEYWORDS]
-    for hwnd in enum_visible():
-        title = get_title(hwnd)
-        if not title:
-            continue
-        title_lower = title.lower()
-        if any(kw in title_lower for kw in keywords_lower):
-            return True
-    return False
-
-
-def is_meeting_running():
-    """是否有会议软件在运行（进程级别）"""
-    try:
-        out = subprocess.check_output(
-            ["tasklist", "/FO", "CSV", "/NH"],
-            timeout=3, stderr=subprocess.DEVNULL,
-        ).decode("utf-8", errors="ignore").lower()
-        return any(p in out for p in MEETING_EXES)
-    except Exception:
-        return False
-
-
-def is_clone_mode():
-    """检测复制模式：活跃路径>=2 且 attached设备只有1个"""
-    QDC_ONLY_ACTIVE_PATHS = 0x02
-    _GetBuf = user32.GetDisplayConfigBufferSizes
-    _GetBuf.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]
-    _GetBuf.restype = ctypes.c_long
-
-    num_paths = ctypes.c_uint32()
-    num_modes = ctypes.c_uint32()
-    ret = _GetBuf(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(num_paths), ctypes.byref(num_modes))
-    if ret != 0:
-        return False
-
-    # 只有1条路径 → 单屏/仅电脑/仅第二屏，不是复制
-    if num_paths.value < 2:
-        return False
-
-    # 有2+条路径，检查 attached 设备数
-    # 复制: attached=1, 扩展: attached=2
-    attached = 0
-    dev = DISPLAY_DEVICE()
-    dev.cb = ctypes.sizeof(dev)
-    i = 0
-    while user32.EnumDisplayDevicesW(None, i, ctypes.byref(dev), 0):
-        if dev.StateFlags & DISP_ATTACHED:
-            attached += 1
-        i += 1
-    return attached < 2
-
-
-def should_protect(clone=None, sharing=None):
-    """满足任一条件即需保护：复制模式 / 屏幕共享"""
-    cfg = Config()
-    if clone is None:
-        clone = is_clone_mode()
-    if sharing is None:
-        sharing = is_screen_sharing()
-    return clone or sharing
-
-
+from screenguard.detect import (
+    MEETING_APPS,
+    MEETING_EXES,
+    MEETING_WINDOW_KEYWORDS,
+    SHARING_KEYWORDS,
+    TARGETS,
+    _get_meeting_hwnds,
+    find_targets,
+    is_clone_mode,
+    is_meeting_running,
+    is_screen_sharing,
+    should_protect,
+)
+from screenguard.win32 import (
+    DISP_ATTACHED,
+    DISP_MIRRORING,
+    DISPLAY_DEVICE,
+    GWL_EXSTYLE,
+    SM_CMONITORS,
+    SWP_FLAGS,
+    WS_EX_LAYERED,
+    WS_EX_TOPMOST,
+    WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
+    _has_visible_child_of_class,
+    clip_rect_to_screen,
+    enum_visible,
+    get_class,
+    get_cursor,
+    get_hwnd_for_toplevel,
+    get_rect,
+    get_title,
+    get_visible_screen_rect,
+    is_minimized,
+    is_visible,
+    place_above,
+    set_ex_style,
+    set_topmost,
+    user32,
+)
 # ═══════════════════════════════════════════════════════════════════
 # 覆盖窗口信息
 # ═══════════════════════════════════════════════════════════════════
@@ -494,7 +134,8 @@ class MainApp:
         self.cfg = Config()
         self.root = tk.Tk()
         self.root.withdraw()
-        self.root.title(APP_NAME)
+        self.root.title(f"{APP_NAME} v{VERSION}")
+        _log(f"=== 启动 {APP_NAME} v{VERSION} ===")
 
         self.overlays = {}        # hwnd -> OverlayInfo
         self._running = True
@@ -976,7 +617,7 @@ class MainApp:
             self._config_win.lift()
             return
         win = tk.Toplevel(self.root)
-        win.title(f"{APP_NAME}")
+        win.title(f"{APP_NAME} v{VERSION} - 设置")
         relock_enabled_init = self.cfg.get("relock_enabled", True)
         code_required_init = self.cfg.get("unlock_code_required", True)
         # 先不设固定高度，等内容 pack 完再自动计算
